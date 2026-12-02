@@ -1,75 +1,59 @@
 /* ===================== 奶蛙弹珠 · 物理 =====================
-   固定步长 1/120 秒的圆形物理：重力、弹性、钉子、墙、底下的隔板。
-   不碰界面：game.js 用它画画面，机器人也用它来「预演」一发。 */
-const BW=720,BH=860,LX=360,LY=46,SHOOT_V=920,GRAV=1500,PEG_R=11,EXIT_Y=BH+30;
-const BK_TOP=770;   // 底下格子的隔板从这里往下
-let PRNG=Math.random;
-function mkRng(seed){let s=seed>>>0||1;return()=>{s^=s<<13;s>>>=0;s^=s>>17;s^=s<<5;s>>>=0;return s/4294967296}}
-
-/* 钉子布局：交错排列，挖掉一些洞，再撒特殊钉 */
-function makePegs(rng,opt={}){const P=[];const rows=11,top=170,gap=52,sx=64;
- const shape=Math.floor(rng()*3);
- for(let r=0;r<rows;r++){const off=r%2?sx/2:0;for(let x=40+off;x<=BW-40;x+=sx){const y=top+r*gap;
-   if(shape===1&&Math.abs(x-BW/2)<(rows-r)*18&&r<6)continue;        // 上面开个 V 口
-   if(shape===2&&Math.hypot(x-BW/2,y-430)<90)continue;               // 中间一个空洞
-   if(rng()<.12)continue;P.push({x,y,r:PEG_R,k:"n",alive:true,hit:false})}}
- const put=(k,n)=>{for(let i=0;i<n;i++){const c=P.filter(p=>p.k==="n");if(!c.length)return;c[Math.floor(rng()*c.length)].k=k}};
- put("crit",2);put("refresh",1);put("bomb",2);put("gold",2);if(opt.stone)put("stone",opt.stone);
- return P}
-function addStones(P,rng,n){const c=P.filter(p=>p.alive&&p.k==="n");for(let i=0;i<n&&c.length;i++){const j=Math.floor(rng()*c.length);c[j].k="stone";c.splice(j,1)}}
-
-const DIV_X=[1,2,3,4].map(i=>i*BW/5);
-/* 一发：world = {pegs, balls, shot, t}；step() 推进 1/120 秒 */
-function newShot(pegs,m,ang,ctx){const v={vx:Math.cos(ang)*SHOOT_V,vy:Math.sin(ang)*SHOOT_V};
- const W={pegs,balls:[],t:0,ev:[],ctx,shot:{hits:0,dmg:0,add:0,critX:1,gold:0,refresh:false,wall:0,bucket:null,firstDone:false,coinN:0}};
- W.balls.push(mkBall(LX,LY,v.vx,v.vy,m));return W}
-function mkBall(x,y,vx,vy,m){return{x,y,vx,vy,r:m.r,m,e:m.e||.62,g:m.g||1,pierce:m.pierce||0,split:m.split||0,eggN:0,slow:0,alive:true,id:Math.random()}}
-
-function hitPeg(W,p,b,why){if(p.hit||!p.alive)return false;p.hit=true;const S=W.shot,C=W.ctx;
- if(p.k==="stone"){W.ev.push({t:"stone",x:p.x,y:p.y});return true}
- let d=b?b.m.dmg:C.baseDmg;d+=C.dmgPlus||0;if(!S.firstDone){S.firstDone=true;d+=C.firstBonus||0}if(S.hits>=30)d+=C.comboPlus||0;
- S.hits++;S.dmg+=d;W.ev.push({t:"hit",x:p.x,y:p.y,d,k:p.k,n:S.hits,why});
- if(p.k==="crit"){S.critX=Math.max(S.critX,C.critX||2);W.ev.push({t:"crit",x:p.x,y:p.y})}
- else if(p.k==="gold"){S.gold+=1+(C.goldPlus||0);W.ev.push({t:"gold",x:p.x,y:p.y})}
- else if(p.k==="refresh"){S.refresh=true;W.ev.push({t:"refresh",x:p.x,y:p.y})}
- else if(p.k==="bomb")explode(W,p.x,p.y,C.bombR||85,b);
- if(b&&b.m.coin){S.coinN++;if(S.coinN%b.m.coin===0){S.gold++;W.ev.push({t:"gold",x:p.x,y:p.y})}}
- if(b&&b.m.every){b.eggN++;if(b.eggN%b.m.every===0)explode(W,p.x,p.y,90,b)}
- return true}
-function explode(W,x,y,R,b){W.ev.push({t:"boom",x,y,R});for(const q of W.pegs){if(q.alive&&!q.hit&&Math.hypot(q.x-x,q.y-y)<R)hitPeg(W,q,b,"boom")}}
-
-function step(W,dt=1/120){W.t+=dt;const S=W.shot;
- for(const b of W.balls){if(!b.alive)continue;
-  b.vy+=GRAV*b.g*dt;const sp=Math.hypot(b.vx,b.vy);if(sp>1700){b.vx*=1700/sp;b.vy*=1700/sp}
-  b.x+=b.vx*dt;b.y+=b.vy*dt;
-  // 墙
-  if(b.x<b.r){b.x=b.r;if(b.vx<0){b.vx=-b.vx*.8;S.wall++;W.ev.push({t:"wall",x:b.x,y:b.y})}}
-  if(b.x>BW-b.r){b.x=BW-b.r;if(b.vx>0){b.vx=-b.vx*.8;S.wall++;W.ev.push({t:"wall",x:b.x,y:b.y})}}
-  if(b.y<b.r){b.y=b.r;if(b.vy<0)b.vy=-b.vy*.6}
-  // 钉子
-  for(const p of W.pegs){if(!p.alive)continue;const dx=b.x-p.x,dy=b.y-p.y,rr=b.r+p.r;if(dx*dx+dy*dy>=rr*rr)continue;const d=Math.sqrt(dx*dx+dy*dy)||.01;
-   const fresh=!p.hit&&p.k!=="stone";
-   if(fresh&&b.pierce>0){b.pierce--;hitPeg(W,p,b,"pierce");continue}
-   const nx=dx/d,ny=dy/d;b.x=p.x+nx*(rr+.1);b.y=p.y+ny*(rr+.1);const vn=b.vx*nx+b.vy*ny;
-   if(vn<0){b.vx-=(1+b.e)*vn*nx;b.vy-=(1+b.e)*vn*ny;b.vx*=.985;b.vy*=.985;b.vx+=(PRNG()-.5)*8}
-   const was=p.hit;hitPeg(W,p,b);
-   if(!was&&b.split>0){const n=b.split;b.split=0;for(let i=1;i<n;i++){const a=Math.atan2(b.vy,b.vx)+(i%2?.6:-.6)*Math.ceil(i/2);const s=Math.hypot(b.vx,b.vy)*.9;const c=mkBall(b.x,b.y,Math.cos(a)*s,Math.sin(a)*s,b.m);c.split=0;c.pierce=0;W.balls.push(c)}W.ev.push({t:"split",x:b.x,y:b.y,n})}}
-  // 底下的隔板（竖着的短墙）
-  if(b.y>BK_TOP-b.r){for(const x of DIV_X){const dx=b.x-x;if(Math.abs(dx)<b.r+4){if(b.y<BK_TOP){const dy=b.y-BK_TOP;const d=Math.hypot(dx,dy);if(d<b.r+4){const nx=dx/(d||1),ny=dy/(d||1);b.x=x+nx*(b.r+4.1);b.y=BK_TOP+ny*(b.r+4.1);const vn=b.vx*nx+b.vy*ny;if(vn<0){b.vx-=1.5*vn*nx;b.vy-=1.5*vn*ny}}}
-     else{b.x=x+Math.sign(dx||1)*(b.r+4.1);b.vx=-b.vx*.5}}}}
-  // 卡住了：一直很慢 → 推一把；太久 → 直接掉下去
-  if(Math.hypot(b.vx,b.vy)<40){b.slow+=dt;if(b.slow>.8){b.vx+=(PRNG()-.5)*500;b.vy=-200;b.slow=0;W.ev.push({t:"nudge",x:b.x,y:b.y})}}else b.slow=0;
-  // 一直没往下走（卡在两颗钉中间来回弹）→ 3 秒后往旁边拨一下
-  if(b.y>(b.maxY||0)+4){b.maxY=b.y;b.prog=0}else{b.prog=(b.prog||0)+dt;if(b.prog>2.5){b.prog=0;b.vx=(PRNG()<.5?-1:1)*(260+PRNG()*200);b.vy=60;b.x+=Math.sign(b.vx)*3;W.ev.push({t:"nudge",x:b.x,y:b.y})}}
-  if(b.y>EXIT_Y){b.alive=false;const k=Math.max(0,Math.min(4,Math.floor(b.x/(BW/5))));if(S.bucket===null)S.bucket=k;W.ev.push({t:"exit",x:b.x,k})}}
- if(W.t>18)for(const b of W.balls)b.alive=false;
- return W.balls.some(b=>b.alive)}
-
-/* 预演：用一份钉子的副本把一发跑完，返回大概伤害（机器人瞄准用） */
-function simulate(pegs,m,ang,ctx){const save=PRNG;PRNG=mkRng(7);const cp=pegs.map(p=>({...p}));const W=newShot(cp,m,ang,ctx);let n=0;while(step(W)&&n<2400)n++;PRNG=save;return W.shot}
-
-/* 瞄准线：不撞钉子的抛物线，碰到第一颗钉就停 */
-function aimPath(ang,pegs,m){const pts=[];let x=LX,y=LY,vx=Math.cos(ang)*SHOOT_V,vy=Math.sin(ang)*SHOOT_V;const dt=1/90;
- for(let i=0;i<120;i++){vy+=GRAV*(m.g||1)*dt;x+=vx*dt;y+=vy*dt;if(x<m.r||x>BW-m.r){vx=-vx;x=Math.max(m.r,Math.min(BW-m.r,x))}pts.push([x,y]);if(pegs.some(p=>p.alive&&Math.hypot(p.x-x,p.y-y)<p.r+m.r))break;if(y>BH)break}return pts}
-
-if(typeof module!=="undefined")module.exports={makePegs,newShot,step,simulate,mkRng,BW,BH};
+   - 固定步长 240 次/秒，画面 60 帧：快球不会穿过钉子，也不会卡进钉子里
+   - 只用 + - * / 和 Math.sqrt（IEEE 精确），同一个种子在所有手机上结果一样（每日挑战、回放）
+   - 碰撞按真实的圆 / 线段算：蹭边轻轻偏，正面撞弹回来
+   世界坐标：720 × 1280，y 向下 */
+const W=720,H=1280,DT=1/240;
+const PH={grav:1500,maxV:2600};
+/* 可复现的随机数 */
+function rng(seed){let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296}}
+/* 弹珠种类：半径、重力倍数、反弹、空气阻力、每撞一下的筹码倍数 */
+const BALLS={
+ frog:{n:"奶蛙",img:"nw",r:21,g:1,e:.66,drag:.0006,chip:1,col:"#ffd75e",tail:"#ffe08a",d:"普通弹珠，撞钉子加筹码"},
+ chick:{n:"奶鸡",img:"ck",r:19,g:.86,e:.74,drag:.0009,chip:1,col:"#ffb347",tail:"#ff9a3c",d:"第一次撞到钉子，分裂成 3 颗"},
+ horse:{n:"奶马",img:"hr",r:24,g:1.18,e:.48,drag:.0004,chip:2,col:"#e9c46a",tail:"#c9a227",d:"又大又沉，撞一下算两下"},
+ mini:{n:"小奶鸡",img:"ck",r:13,g:.86,e:.74,drag:.0009,chip:1,col:"#ffb347",tail:"#ff9a3c",d:""}};
+/* 钉子种类：半径、反弹系数（>1 会加速） */
+const PEGS={n:{r:12,e:1},g:{r:12,e:1},b:{r:12,e:1,dr:15},s:{r:12,e:1.22,dr:15}}; /* 碰撞一律按 12 算（dr 只是画得大一点），保证缝隙够宽 */
+const SEG_E=.55; /* 墙和隔板 */
+function newBall(type,x,y,vx,vy,id){const T=BALLS[type];return{id,type,x,y,vx,vy,r:T.r,T,alive:true,hits:0,split:false,still:0,trail:[],born:0}}
+/* 一步物理。ev(kind,ball,obj,speed) 回调用来计分、发声、出特效 */
+function step(S,ev){
+ for(const b of S.balls){if(!b.alive)continue;const T=b.T;
+  b.vy+=PH.grav*T.g*DT;const sp2=b.vx*b.vx+b.vy*b.vy;
+  const k=1-T.drag*Math.sqrt(sp2)*DT;b.vx*=k;b.vy*=k;
+  if(sp2>PH.maxV*PH.maxV){const s=PH.maxV/Math.sqrt(sp2);b.vx*=s;b.vy*=s}
+  b.x+=b.vx*DT;b.y+=b.vy*DT;
+  /* 钉子 */
+  if(!b.ghost)for(const p of S.pegs){if(p.dead)continue;const dx=b.x-p.x,dy=b.y-p.y,R=b.r+p.r;if(dx>R||dx<-R||dy>R||dy<-R)continue;const d2=dx*dx+dy*dy;if(d2>=R*R||d2===0)continue;
+   const d=Math.sqrt(d2),nx=dx/d,ny=dy/d;b.x=p.x+nx*R;b.y=p.y+ny*R;const vn=b.vx*nx+b.vy*ny;if(vn>=0)continue;
+   const imp=-vn;/* 撞得越狠弹得越多，慢慢蹭就少弹：节奏一直是脆的 */
+   let e=T.e*PEGS[p.k].e*(.82+.18*Math.min(1,imp/900));
+   b.vx-=(1+e)*vn*nx;b.vy-=(1+e)*vn*ny;
+   const tx=-ny,ty=nx,vt=b.vx*tx+b.vy*ty;b.vx-=vt*tx*.04;b.vy-=vt*ty*.04;/* 一点点摩擦 */
+   const out=b.vx*nx+b.vy*ny;if(out<70){b.vx+=nx*(70-out);b.vy+=ny*(70-out)}/* 不会贴在钉子上 */
+   if(ny<-.9&&b.vx*b.vx<90*90){const sg=nx>.02?1:nx<-.02?-1:(S.rnd()<.5?-1:1);b.vx+=sg*55}/* 正好顶在钉子正上方：往旁边滑下去，不会立在上面 */
+   if(imp>25&&(p.cd[b.id]||0)<=S.t)ev("peg",b,p,imp);p.cd[b.id]=S.t+.06}
+  /* 线段：墙、隔板、斜挡板 */
+  for(const s of S.segs){const ex=s.x2-s.x1,ey=s.y2-s.y1,L2=ex*ex+ey*ey;let u=((b.x-s.x1)*ex+(b.y-s.y1)*ey)/L2;u=u<0?0:u>1?1:u;
+   const cx=s.x1+ex*u,cy=s.y1+ey*u,dx=b.x-cx,dy=b.y-cy,d2=dx*dx+dy*dy,R=b.r+(s.w||0);if(d2>=R*R||d2===0)continue;
+   const d=Math.sqrt(d2),nx=dx/d,ny=dy/d;b.x=cx+nx*R;b.y=cy+ny*R;const vn=b.vx*nx+b.vy*ny;if(vn>=0)continue;
+   const e=(s.e||SEG_E);b.vx-=(1+e)*vn*nx;b.vy-=(1+e)*vn*ny;b.vx*=.995;if(-vn>120)ev("wall",b,s,-vn)}
+  /* 弹珠互撞（奶鸡分裂后） */
+  for(const c of S.balls){if(c===b||!c.alive||c.id<b.id)continue;const dx=b.x-c.x,dy=b.y-c.y,R=b.r+c.r,d2=dx*dx+dy*dy;if(d2>=R*R||d2===0)continue;
+   const d=Math.sqrt(d2),nx=dx/d,ny=dy/d,ov=(R-d)/2;b.x+=nx*ov;b.y+=ny*ov;c.x-=nx*ov;c.y-=ny*ov;
+   const rv=(b.vx-c.vx)*nx+(b.vy-c.vy)*ny;if(rv>=0)continue;const ma=b.r*b.r,mb=c.r*c.r,j=-(1.8)*rv/(1/ma+1/mb);
+   b.vx+=j/ma*nx;b.vy+=j/ma*ny;c.vx-=j/mb*nx;c.vy-=j/mb*ny}
+  /* 卡住了（几乎不动超过 0.8 秒）：轻轻推一下 */
+  /* 卡住了（0.6 秒里几乎没挪窝）：往旁边推一下 */
+  if(!b.anc||S.t-b.anc.t>.6){if(b.anc&&Math.abs(b.x-b.anc.x)+Math.abs(b.y-b.anc.y)<10){b.vx+=(S.rnd()<.5?-1:1)*(120+S.rnd()*80);b.vy+=40}b.anc={x:b.x,y:b.y,t:S.t}}
+  /* 落袋 */
+  if(b.y>S.floor-b.r){b.alive=false;let i=0;for(let k=0;k<S.pockets.length;k++)if(b.x>=S.pockets[k].x1)i=k;ev("pocket",b,S.pockets[i],0)}
+  if(b.x<-60||b.x>W+60){b.alive=false;ev("pocket",b,S.pockets[0],0)}}
+ S.t+=DT}
+/* 瞄准预测：用同一套物理把一颗假弹珠往前推，记下路线，撞到第 2 次就停 */
+function predict(S,type,x,y,vx,vy,maxHits){const G={balls:[newBall(type,x,y,vx,vy,-1)],pegs:S.pegs,segs:S.segs,pockets:S.pockets,floor:S.floor,t:0,rnd:()=>.5};
+ const pts=[[x,y]];let hits=0;const cd=new Map();const ev=(k,b,p)=>{if(k==="peg"||k==="wall"){hits++;pts.push([b.x,b.y])}};
+ const saved=S.pegs.map(p=>p.cd);S.pegs.forEach(p=>p.cd={});
+ for(let i=0;i<240*1.4&&hits<maxHits&&G.balls[0].alive;i++){step(G,ev);if(i%6===0)pts.push([G.balls[0].x,G.balls[0].y])}
+ pts.push([G.balls[0].x,G.balls[0].y]);S.pegs.forEach((p,i)=>p.cd=saved[i]);return pts}
